@@ -75,12 +75,12 @@ jobs:
           python3 build-system/Make/ImportCertificates.py --path build-system/fake-codesigning/certs
           python3 -u build-system/Make/Make.py \
             --cacheDir="$HOME/telegram-bazel-cache" \
+            --overrideXcodeVersion \
             build \
             --configurationPath=build-system/ci-configuration.json \
             --codesigningInformationPath=build-system/fake-codesigning \
             --configuration=release_arm64 \
-            --buildNumber=${{ github.run_number }}00 \
-            --overrideXcodeVersion
+            --buildNumber=${{ github.run_number }}00
 
       - name: Build SideloadFix.dylib
         run: |
