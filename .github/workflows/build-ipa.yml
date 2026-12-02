@@ -1,0 +1,108 @@
+name: Build WipoGram
+
+on:
+  workflow_dispatch:      # запуск вручную: Actions -> Build WipoGram -> Run workflow
+
+jobs:
+  build:
+    runs-on: macos-26-intel
+    timeout-minutes: 360
+
+    steps:
+      - name: Free disk space
+        run: |
+          df -h /
+          for x in /Applications/Xcode_*.app; do
+            case "$x" in *Xcode_26*) ;; *) sudo rm -rf "$x" ;; esac
+          done
+          sudo rm -rf ~/Library/Android /usr/local/share/dotnet /usr/local/lib/node_modules \
+                      ~/.dotnet ~/.ghcup /opt/hostedtoolcache || true
+          xcrun simctl delete all || true
+          df -h /
+
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          submodules: false
+          fetch-depth: 1
+
+      - name: Checkout submodules
+        run: |
+          # в .gitmodules есть относительные ссылки (../rlottie.git), в форке они не существуют
+          sed -i '' -E 's#url *= *\.\./#url = https://github.com/teamgram/#' .gitmodules
+          git submodule sync --recursive
+          git submodule update --init --recursive --depth 1 -j 8 || git submodule update --init --recursive -j 8
+
+      - name: Apply WipoGram branding
+        env:
+          WIPO_SERVER_IP: ${{ vars.SERVER_IP || '2.26.81.136' }}
+        run: python3 branding/apply.py
+
+      - name: Select Xcode
+        run: |
+          WANT=$(python3 -c 'import json;print(json.load(open("versions.json"))["xcode"])')
+          echo "Проект хочет Xcode $WANT"; ls -d /Applications/Xcode*.app
+          if [ -d "/Applications/Xcode_${WANT}.app" ]; then XC="/Applications/Xcode_${WANT}.app"
+          else XC=$(ls -d /Applications/Xcode_26*.app | sort -V | tail -1); echo "Беру $XC"; fi
+          sudo xcode-select -s "$XC"
+          xcodebuild -version
+
+      - name: Create configuration
+        env:
+          API_ID: ${{ secrets.TELEGRAM_API_ID }}
+          API_HASH: ${{ secrets.TELEGRAM_API_HASH }}
+        run: |
+          python3 - <<'EOF'
+          import json, os
+          cfg = json.load(open("build-system/appstore-configuration.json"))
+          if os.environ.get("API_ID"):   cfg["api_id"] = os.environ["API_ID"]
+          if os.environ.get("API_HASH"): cfg["api_hash"] = os.environ["API_HASH"]
+          cfg.update({"enable_siri": False, "enable_icloud": False,
+                      "is_appstore_build": "false", "premium_iap_product_id": ""})
+          json.dump(cfg, open("build-system/ci-configuration.json", "w"), indent=2)
+          print("bundle_id:", cfg["bundle_id"])
+          EOF
+
+      - name: Restore Bazel cache
+        uses: actions/cache@v4
+        with:
+          path: ~/telegram-bazel-cache
+          key: bazel-${{ hashFiles('versions.json') }}-${{ github.sha }}
+          restore-keys: bazel-${{ hashFiles('versions.json') }}-
+
+      - name: Build
+        run: |
+          python3 build-system/Make/ImportCertificates.py --path build-system/fake-codesigning/certs
+          python3 -u build-system/Make/Make.py \
+            --cacheDir="$HOME/telegram-bazel-cache" \
+            --overrideXcodeVersion \
+            build \
+            --configurationPath=build-system/ci-configuration.json \
+            --codesigningInformationPath=build-system/fake-codesigning \
+            --configuration=release_arm64 \
+            --buildNumber=${{ github.run_number }}00
+
+      - name: Build SideloadFix.dylib
+        run: |
+          mkdir -p out
+          xcrun -sdk iphoneos clang -arch arm64 -dynamiclib -fobjc-arc \
+            -miphoneos-version-min=15.0 -framework Foundation \
+            -install_name @rpath/SideloadFix.dylib \
+            branding/SideloadFix.m -o out/SideloadFix.dylib
+
+      - name: Collect IPA
+        run: |
+          IPA=$(ls bazel-out/applebin_ios-ios_arm*-opt-ST-*/bin/Telegram/Telegram.ipa 2>/dev/null | head -1)
+          [ -n "$IPA" ] || IPA=$(find -L bazel-bin bazel-out -name Telegram.ipa 2>/dev/null | head -1)
+          [ -n "$IPA" ] || { echo "::error::IPA не найден"; exit 1; }
+          cp "$IPA" out/WipoGram.ipa
+          ls -lh out
+
+      - name: Upload
+        uses: actions/upload-artifact@v4
+        with:
+          name: WipoGram
+          path: |
+            out/WipoGram.ipa
+            out/SideloadFix.dylib
+          retention-days: 14
