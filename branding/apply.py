@@ -89,11 +89,46 @@ def patch_server():
         sys.exit("Не нашёл адрес сервера в Network.swift")
 
 
+def patch_td():
+    # TDLib собирается CMake'ом; в скрипте задан только C-компилятор под iOS,
+    # а C++ берётся системный под архитектуру машины -> на Intel-Mac ломается проверка atomics.
+    # Явно задаём clang++ и arm64 для C++ тоже (на arm64-Mac ничего не меняет).
+    path = os.path.join(ROOT, "third-party", "td", "build-td-bazel.sh")
+    if not os.path.exists(path):
+        return
+    s = open(path).read()
+    if "CMAKE_CXX_COMPILER" in s:
+        return
+    cc_line = 'echo "set(CMAKE_C_COMPILER $(xcode-select -p)/Toolchains/XcodeDefault.xctoolchain/usr/bin/clang)" >> toolchain.cmake'
+    if cc_line not in s:
+        print("TDLib: строка компилятора не найдена, пропускаю")
+        return
+    s = s.replace(cc_line, cc_line + "\n" +
+        'echo "set(CMAKE_CXX_COMPILER $(xcode-select -p)/Toolchains/XcodeDefault.xctoolchain/usr/bin/clang++)" >> toolchain.cmake\n'
+        'echo "set(CMAKE_OSX_ARCHITECTURES arm64)" >> toolchain.cmake\n'
+        'export CXXFLAGS="$CFLAGS"')
+    open(path, "w").write(s)
+    print("TDLib: C++ компилятор под iOS arm64 задан")
+
+
+def apply_patches():
+    # Свои изменения клиента: patches/*.patch (git diff), по алфавиту
+    pdir = os.path.join(ROOT, "patches")
+    if not os.path.isdir(pdir):
+        return
+    for f in sorted(os.listdir(pdir)):
+        if f.endswith(".patch"):
+            print("патч:", f)
+            subprocess.check_call(["git", "apply", "--whitespace=nowarn", os.path.join(pdir, f)], cwd=ROOT)
+
+
 if __name__ == "__main__":
     if not os.path.exists(os.path.join(TG, "BUILD")):
         sys.exit("Запускай из корня репозитория Telegram-iOS")
     patch_name()
     patch_server()
+    patch_td()
+    apply_patches()
     patch_main_icon()
     if shutil.which("sips"):
         patch_png_icons()
