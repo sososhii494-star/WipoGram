@@ -1,0 +1,41 @@
+name: Build WipoGram server
+
+# Собирает сервер Teamgram на GitHub (на VPS с 2 ГБ памяти сборка не влезает)
+# и выкладывает готовый образ в Releases этого репозитория (тег server-latest).
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  server:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - name: Checkout teamgram-server
+        uses: actions/checkout@v4
+        with:
+          repository: teamgram/teamgram-server
+          path: teamgram-server
+
+      - name: Build image
+        run: |
+          cd teamgram-server
+          docker build -t teamgram-server:wipogram .
+          docker images teamgram-server
+
+      - name: Export image
+        run: |
+          docker save teamgram-server:wipogram | gzip -1 > teamgram-server.tar.gz
+          ls -lh teamgram-server.tar.gz
+
+      - name: Publish to Releases
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: server-latest
+          name: WipoGram server (Teamgram image)
+          body: Готовый образ сервера Teamgram для install_server.sh
+          files: teamgram-server.tar.gz
+          make_latest: false

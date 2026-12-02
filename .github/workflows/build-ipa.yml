@@ -72,8 +72,15 @@ jobs:
 
       - name: Build
         run: |
+          # качаем Bazel сами под архитектуру машины (в versions.json хеш только для arm64)
+          BV=$(python3 -c 'import json;print(json.load(open("versions.json"))["bazel"].split(":")[0])')
+          case "$(uname -m)" in arm64) ARCH=darwin-arm64 ;; *) ARCH=darwin-x86_64 ;; esac
+          curl -fL --retry 3 -o "$HOME/bazel" "https://github.com/bazelbuild/bazel/releases/download/${BV}/bazel-${BV}-${ARCH}"
+          chmod +x "$HOME/bazel"; "$HOME/bazel" --version
           python3 build-system/Make/ImportCertificates.py --path build-system/fake-codesigning/certs
           python3 -u build-system/Make/Make.py \
+            --bazel="$HOME/bazel" \
+            --overrideBazelVersion \
             --cacheDir="$HOME/telegram-bazel-cache" \
             --overrideXcodeVersion \
             build \
