@@ -1,0 +1,53 @@
+name: Build WipoGram
+
+on:
+  workflow_dispatch:      # запуск вручную: Actions -> Build WipoGram -> Run workflow
+
+jobs:
+  build:
+    runs-on: macos-26
+    timeout-minutes: 360
+
+    steps:
+      - name: Free disk space
+        run: |
+          df -h /
+          for x in /Applications/Xcode_*.app; do
+            case "$x" in *Xcode_26*) ;; *) sudo rm -rf "$x" ;; esac
+          done
+          sudo rm -rf ~/Library/Android /usr/local/share/dotnet /usr/local/lib/node_modules \
+                      ~/.dotnet ~/.ghcup /opt/hostedtoolcache || true
+          xcrun simctl delete all || true
+          df -h /
+
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          submodules: false
+          fetch-depth: 1
+
+      - name: Checkout submodules
+        run: |
+          # в .gitmodules есть относительные ссылки (../rlottie.git), в форке они не существуют
+          sed -i '' -E 's#url *= *\.\./#url = https://github.com/teamgram/#' .gitmodules
+          git submodule sync --recursive
+          git submodule update --init --recursive --depth 1 -j 8 || git submodule update --init --recursive -j 8
+
+      - name: Apply WipoGram branding
+        env:
+          WIPO_SERVER_IP: ${{ vars.SERVER_IP || '2.26.81.136' }}
+        run: python3 branding/apply.py
+
+      - name: Select Xcode
+        run: |
+          WANT=$(python3 -c 'import json;print(json.load(open("versions.json"))["xcode"])')
+          echo "Проект хочет Xcode $WANT"; ls -d /Applications/Xcode*.app
+          if [ -d "/Applications/Xcode_${WANT}.app" ]; then XC="/Applications/Xcode_${WANT}.app"
+          else XC=$(ls -d /Applications/Xcode_26*.app | sort -V | tail -1); echo "Беру $XC"; fi
+          sudo xcode-select -s "$XC"
+          xcodebuild -version
+
+      - name: Create configuration
+        env:
+          API_ID: ${{ secrets.TELEGRAM_API_ID }}
+          API_HASH: ${{ secrets.TELEGRAM_API_HASH }}
